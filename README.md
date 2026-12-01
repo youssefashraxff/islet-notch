@@ -11,9 +11,11 @@ Native SwiftUI · macOS 14+ · Liquid Glass on macOS 26 · Free and open source 
 | Idle | Nothing playing | Blends into the hardware notch |
 | Compact | Media loaded | Artwork on the left ear, equaliser bars on the right |
 | Peek | Track changes | Island drops down for 3 s with title + artist |
-| Expanded | Hover the notch | Full player: large artwork (click to open the source app), title, artist, scrubbable progress, prev / play-pause / next |
+| Expanded | Hover the notch | Full player: large artwork (click to open the source app), title, artist, scrubbable progress, prev / play-pause / next, system volume bar |
 
 The island is Liquid Glass on macOS 26+ (a blurred material on 14 and 15), tinted with the artwork's major colour. Text turns black or white to suit that colour; without artwork it follows light/dark mode. Idle stays black to match the notch.
+
+The volume bar under the controls sets the Mac's output volume (the same one the volume keys change) and follows the current output device, so it works with speakers, headphones and AirPods alike. Click the speaker to mute. It hides for outputs that have no software volume, such as some external displays.
 
 Works on Macs without a notch too (draws a virtual one under the menu bar).
 
@@ -66,9 +68,10 @@ The Swift package and executable keep the code name `NotchMusic`; the app is nam
 - `NowPlayingService.swift`: adapter process, JSON parsing, source priority and ignored apps, media controls
 - `ArtworkPalette.swift`: major colour of the artwork and the matching text colour
 - `NotchWindow.swift`: display choice, notch geometry, state machine (incl. collapse after pause), click-through overlay panel, hover tracking and haptics
+- `SystemVolume.swift`: system output volume and mute through CoreAudio, following the default output device
 - `ArtworkUpscaler.swift`: full-resolution covers from Apple's catalog
 - `PointerCursor.swift`: pointing-hand cursor over buttons (private API, since the app is never active)
-- `NotchViews.swift`: SwiftUI: notch shape, compact / peek / expanded views, equaliser, scrubber
+- `NotchViews.swift`: SwiftUI: notch shape, compact / peek / expanded views, equaliser, scrubber, volume bar
 
 ## Contributing
 

@@ -6,6 +6,7 @@ import SwiftUI
 struct NotchRootView: View {
     @ObservedObject var model: NotchViewModel
     @ObservedObject var nowPlaying: NowPlayingService
+    let volume: SystemVolume
 
     @Environment(\.colorScheme) private var systemScheme
     @AppStorage(IsletSettings.panelStyleKey) private var style: PanelStyle = .gradient
@@ -51,7 +52,7 @@ struct NotchRootView: View {
         case .peek:
             PeekView(nowPlaying: nowPlaying, notchHeight: h)
         case .expanded:
-            ExpandedView(nowPlaying: nowPlaying, notchHeight: h)
+            ExpandedView(nowPlaying: nowPlaying, volume: volume, notchHeight: h)
         }
     }
 }
@@ -222,6 +223,7 @@ struct PeekView: View {
 
 struct ExpandedView: View {
     @ObservedObject var nowPlaying: NowPlayingService
+    @ObservedObject var volume: SystemVolume
     let notchHeight: CGFloat
 
     var body: some View {
@@ -271,6 +273,10 @@ struct ExpandedView: View {
                         ControlButton(symbol: "forward.fill", size: 20, diameter: 40) { nowPlaying.send(.next) }
                     }
                     .frame(height: 50)
+
+                    if volume.isAvailable {
+                        VolumeBar(volume: volume)
+                    }
                 }
                 .padding(.horizontal, 24)
                 .padding(.bottom, 14)
@@ -336,8 +342,46 @@ struct ProgressSection: View {
     }
 }
 
+// MARK: - Volume
+
+/// System output volume: the speaker toggles mute, the bar sets the level as you drag.
+struct VolumeBar: View {
+    @ObservedObject var volume: SystemVolume
+
+    var body: some View {
+        let level = volume.isMuted ? 0 : Double(volume.level)
+        HStack(spacing: 8) {
+            Button(action: volume.toggleMute) {
+                Image(systemName: Self.symbol(for: level))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.label.opacity(0.8))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 18, height: 14, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle())
+            .pointerCursor()
+            .help(volume.isMuted ? "Unmute" : "Mute")
+
+            ScrubBar(progress: level, continuous: true) { volume.setLevel(Float($0)) }
+        }
+        .animation(.easeOut(duration: 0.15), value: Self.symbol(for: level))
+    }
+
+    static func symbol(for level: Double) -> String {
+        switch level {
+        case ...0: "speaker.slash.fill"
+        case ..<0.34: "speaker.wave.1.fill"
+        case ..<0.67: "speaker.wave.2.fill"
+        default: "speaker.wave.3.fill"
+        }
+    }
+}
+
 struct ScrubBar: View {
     let progress: Double
+    /// Report every drag position (volume) rather than only where the drag ends (seeking).
+    var continuous = false
     let onSeek: (Double) -> Void
 
     @State private var dragProgress: Double?
@@ -357,7 +401,11 @@ struct ScrubBar: View {
             .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 0)
-                    .onChanged { dragProgress = max(0, min(1, $0.location.x / geo.size.width)) }
+                    .onChanged { value in
+                        let p = max(0, min(1, value.location.x / geo.size.width))
+                        dragProgress = p
+                        if continuous { onSeek(p) }
+                    }
                     .onEnded { value in
                         onSeek(max(0, min(1, value.location.x / geo.size.width)))
                         dragProgress = nil

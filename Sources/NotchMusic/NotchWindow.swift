@@ -155,7 +155,7 @@ final class NotchViewModel: ObservableObject {
     // MARK: Sizes (include the outward top flares)
 
     /// Expanded widget, below the notch strip.
-    private static let playerHeight: CGFloat = 346
+    private static let playerHeight: CGFloat = 370
 
     var compactSide: CGFloat { geometry.notchSize.height + 12 }
 
@@ -238,13 +238,14 @@ final class NotchWindowController {
     private var screen: NSScreen
     private var monitors: [Any] = []
     private var exitWork: DispatchWorkItem?
+    private let volume = SystemVolume()
 
     init(nowPlaying: NowPlayingService) {
         screen = NotchGeometry.preferredScreen()
         model = NotchViewModel(nowPlaying: nowPlaying, geometry: .of(screen))
         panel = NotchPanel(contentRect: .zero)
 
-        let host = FirstMouseHostingView(rootView: NotchRootView(model: model, nowPlaying: nowPlaying))
+        let host = FirstMouseHostingView(rootView: NotchRootView(model: model, nowPlaying: nowPlaying, volume: volume))
         host.sizingOptions = [] // never let SwiftUI resize the panel
         panel.contentView = host
     }

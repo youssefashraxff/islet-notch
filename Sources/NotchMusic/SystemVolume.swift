@@ -131,7 +131,9 @@ final class SystemVolume: ObservableObject {
     private func set<T>(_ selector: AudioObjectPropertyAddress, _ value: T) {
         guard canSet(selector) else { return }
         var address = selector
-        var value = value
-        AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(MemoryLayout<T>.size), &value)
+        let device = device
+        withUnsafeBytes(of: value) { bytes in
+            _ = AudioObjectSetPropertyData(device, &address, 0, nil, UInt32(bytes.count), bytes.baseAddress!)
+        }
     }
 }

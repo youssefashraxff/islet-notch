@@ -529,7 +529,45 @@ final class NowPlayingService: ObservableObject {
             }
             return
         }
-        runOneShot(["send", String(command.rawValue)])
+        sendToActive([command])
+    }
+
+    /// Sends the first of these commands that the player accepts. The adapter refuses any command the player
+    /// doesn't advertise, and many players offer only some of play, pause and toggle. If it refuses them all,
+    /// the first one is sent regardless.
+    private func sendToActive(_ commands: [MediaCommand], completion: (@MainActor () -> Void)? = nil) {
+        guard let adapter, let first = commands.first else { return }
+        let attempts = commands.map { ["send", String($0.rawValue)] } + [["send", "--force", String(first.rawValue)]]
+        Self.commandQueue.async {
+            for arguments in attempts {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+                p.arguments = [adapter.script.path, adapter.framework.path] + arguments
+                p.standardOutput = FileHandle.nullDevice
+                p.standardError = FileHandle.nullDevice
+                guard (try? p.run()) != nil else { continue }
+                p.waitUntilExit()
+                if p.terminationStatus == 0 { break }
+            }
+            guard let completion else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { completion() } }
+        }
+    }
+
+    private static let commandQueue = DispatchQueue(label: "Islet.Commands", qos: .userInitiated)
+
+    /// Checks that the player really obeyed, and if not, tells Apple Music or Spotify directly.
+    private func confirm(playing: Bool, bundleID: String, title: String) {
+        guard let adapter, MusicApps.scriptable(bundleID) else { return }
+        let requestedAt = playbackChangedAt
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            let report = await PlaybackProbe.ask(bundleID, title: title, adapter: adapter)
+            guard let self, let report, report.isPlaying != playing,
+                  self.playbackChangedAt == requestedAt else { return }
+            self.playbackChangedAt = Date()
+            Self.runScript("tell application id \"\(bundleID)\" to \(playing ? "play" : "pause")")
+        }
     }
 
     func togglePlayPause() {
@@ -551,6 +589,13 @@ final class NowPlayingService: ObservableObject {
                 if lastMusic?.bundleID == current.appBundleID { lastMusic?.info = current }
             }
             playbackChangedAt = Date()
+            if !pinned {
+                let wanted = current
+                sendToActive([wanted.isPlaying ? .play : .pause, .togglePlayPause]) { [weak self] in
+                    self?.confirm(playing: wanted.isPlaying, bundleID: wanted.appBundleID, title: wanted.title)
+                }
+                return
+            }
         }
         send(.togglePlayPause)
     }
@@ -581,8 +626,11 @@ final class NowPlayingService: ObservableObject {
             return
         }
         holdPinned = true
-        let source = "tell application id \"\(bundleID)\" to \(command)"
-        Self.scriptQueue.async {
+        Self.runScript("tell application id \"\(bundleID)\" to \(command)")
+    }
+
+    private static func runScript(_ source: String) {
+        scriptQueue.async {
             var error: NSDictionary?
             NSAppleScript(source: source)?.executeAndReturnError(&error)
         }

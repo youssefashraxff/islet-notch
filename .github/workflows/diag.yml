@@ -2,7 +2,7 @@ name: Diag
 on: {push: {branches: [diag/playback-events]}}
 jobs:
   d:
-    strategy: {fail-fast: false, matrix: {os: [macos-26, macos-27]}}
+    strategy: {fail-fast: false, matrix: {os: [macos-26-intel, macos-15-intel, macos-27]}}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     steps:

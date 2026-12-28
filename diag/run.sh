@@ -12,3 +12,18 @@ $S stream --no-diff --micros --debounce=60 --no-artwork 2>stream.err | perl -MTi
 sleep 2; open ./D.app --stderr $PWD/player.log
 for i in $(seq 13); do sleep 2; T=$(perl -MTime::HiRes=time -e 'printf "%.1f",time'); echo "$T GET $($S get --micros --no-artwork 2>&1 | grep -o '"playing":[a-z]*\|"playbackRate":[0-9.]*\|null' | tr '\n' ' ') || BUNDLE $($S get --bundle-id=com.diag.player --micros --no-artwork 2>&1 | grep -o '"playing":[a-z]*\|\[\]' | head -1)"; done > get.log
 set +x; for f in player stream stream.err spy get; do echo "=== $f"; cat $f.log $f 2>/dev/null; done; time $S get --micros --no-artwork >/dev/null
+pkill -x D; sleep 1
+mkdir t; cp $(ls Sources/NotchMusic/*.swift | grep -v 'NotchMusicApp\|NotchWindow\|NotchViews\|PointerCursor') diag/main.swift t/
+swiftc -swift-version 5 t/*.swift -o islettest || exit 1
+# "old": main's service; "stuck": adapter whose stream never changes `playing`
+mkdir -p stuck; cp -R $A/MediaRemoteAdapter.framework stuck/; cp $A/mediaremote-adapter.pl stuck/real.pl
+cat > stuck/mediaremote-adapter.pl <<'P'
+use FindBin; my @a=("/usr/bin/perl","$FindBin::Bin/real.pl",@ARGV);
+exec @a unless $ARGV[1] eq "stream";
+$|=1; open(my $h,"-|",@a); while(<$h>){ s/"playing":false/"playing":true/; print } 
+P
+mkdir o; cp t/*.swift o/; rm o/PlaybackProbe.swift; curl -sfL https://raw.githubusercontent.com/youssefashraxff/islet-notch/main/Sources/NotchMusic/NowPlayingService.swift -o o/NowPlayingService.swift
+swiftc -swift-version 5 o/*.swift -o oldtest
+for c in "oldtest $PWD/$A" "islettest $PWD/$A" "oldtest $PWD/stuck" "islettest $PWD/stuck announce"; do set -- $c
+ echo "=== CASE $1 $(basename $2)"; rm -f player.log; open ./D.app --stderr $PWD/player.log; NOTCHMUSIC_ADAPTER_DIR=$2 ./$1 $3 | sort > r.log
+ cat r.log player.log | cut -c1-140; pkill -x D; sleep 1; done

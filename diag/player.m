@@ -9,8 +9,9 @@ static void push(BOOL setRate, BOOL setState){
 }
 int main(void){@autoreleasepool{
   NSApplication*a=[NSApplication sharedApplication];[a setActivationPolicy:NSApplicationActivationPolicyAccessory];
+  NSString*m=[[NSProcessInfo processInfo].arguments lastObject];
   MPRemoteCommandCenter*r=[MPRemoteCommandCenter sharedCommandCenter];
-  for(MPRemoteCommand*k in @[r.playCommand,r.pauseCommand,r.togglePlayPauseCommand])[k addTargetWithHandler:^(MPRemoteCommandEvent*e){return MPRemoteCommandHandlerStatusSuccess;}];
-  push(YES,YES);
-  [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer*t){playing=!playing;n++;push(YES,YES);NSLog(@"PLAYER -> %@",playing?@"PLAY":@"PAUSE");}];
-  [a run];}}
+  void(^on)(MPRemoteCommand*,NSString*,int)=^(MPRemoteCommand*k,NSString*n2,int v){[k addTargetWithHandler:^(MPRemoteCommandEvent*e){playing=v<0?!playing:v;n++;push(YES,YES);NSLog(@"PLAYER got %@ -> %@",n2,playing?@"PLAY":@"PAUSE");return MPRemoteCommandHandlerStatusSuccess;}];};
+  if(![m isEqual:@"toggleonly"]){on(r.playCommand,@"play",1);on(r.pauseCommand,@"pause",0);}
+  if(![m isEqual:@"playpause"])on(r.togglePlayPauseCommand,@"toggle",-1);
+  push(YES,YES); [a run];}}

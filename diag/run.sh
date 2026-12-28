@@ -11,7 +11,8 @@ $S stream --no-diff --micros --debounce=60 --no-artwork 2>stream.err | perl -MTi
 /usr/bin/perl -MDynaLoader -e '$h=DynaLoader::dl_load_file("spy.dylib",0) or die DynaLoader::dl_error();$s=DynaLoader::dl_find_symbol($h,"spy");DynaLoader::dl_install_xsub("main::spy",$s);main::spy()' 2>spy.log &
 sleep 2; open ./D.app --stderr $PWD/player.log
 for i in $(seq 13); do sleep 2; T=$(perl -MTime::HiRes=time -e 'printf "%.1f",time'); echo "$T GET $($S get --micros --no-artwork 2>&1 | grep -o '"playing":[a-z]*\|"playbackRate":[0-9.]*\|null' | tr '\n' ' ') || BUNDLE $($S get --bundle-id=com.diag.player --micros --no-artwork 2>&1 | grep -o '"playing":[a-z]*\|\[\]' | head -1)"; done > get.log
-set +x; for f in player stream stream.err spy get; do echo "=== $f"; cat $f.log $f 2>/dev/null; done; time $S get --micros --no-artwork >/dev/null
+set +x; grep 'IsPlayingDid\|PlaybackStateDid' spy.log | cut -c1-150 > x; mv x spy.log
+for f in player stream stream.err spy get; do echo "=== $f"; cat $f.log $f 2>/dev/null; done; time $S get --micros --no-artwork >/dev/null
 pkill -x D; sleep 1
 mkdir t; cp $(ls Sources/NotchMusic/*.swift | grep -v 'NotchMusicApp\|NotchWindow\|NotchViews\|PointerCursor') diag/main.swift t/
 swiftc -swift-version 5 t/*.swift -o islettest || exit 1

@@ -501,10 +501,17 @@ final class NowPlayingService: ObservableObject {
     private func updateAppIcon(for bundleID: String) {
         guard bundleID != lastBundleID else { return }
         lastBundleID = bundleID
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            appIcon = NSWorkspace.shared.icon(forFile: url.path)
-        } else {
-            appIcon = nil
+        appIcon = nil
+        // Off the main thread: the system's icon service can take long to answer, which froze the island.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+                .map { NSWorkspace.shared.icon(forFile: $0.path) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.lastBundleID == bundleID else { return }
+                    self.appIcon = icon
+                }
+            }
         }
     }
 

@@ -66,6 +66,7 @@ The Swift package and executable keep the code name `NotchMusic`; the app is nam
 - `NotchMusicApp.swift`: entry point, accessory app, menu-bar item and submenus, Launch at Login
 - `Settings.swift`: menu preferences stored in UserDefaults
 - `NowPlayingService.swift`: adapter process, JSON parsing, source priority and ignored apps, media controls
+- `PlaybackProbe.swift`: catches play/pause made outside Islet (app announcements, plus a check every 2 s)
 - `ArtworkPalette.swift`: major colour of the artwork and the matching text colour
 - `NotchWindow.swift`: display choice, notch geometry, state machine (incl. collapse after pause), click-through overlay panel, hover tracking and haptics
 - `SystemVolume.swift`: system output volume and mute through CoreAudio, following the default output device

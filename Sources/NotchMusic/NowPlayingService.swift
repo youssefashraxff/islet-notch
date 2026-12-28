@@ -144,6 +144,16 @@ final class NowPlayingService: ObservableObject {
     private var holdPinned = false
     private var pinTimer: Timer?
 
+    // MARK: Play/pause made outside Islet
+
+    /// `playing` in the stream's last report, before any correction by PlaybackProbe.
+    private var lastStreamed: (bundleID: String, isPlaying: Bool)?
+    private var probeTimer: Timer?
+    private var isProbing = false
+    /// When play/pause last changed. A probe started before that is out of date.
+    private var playbackChangedAt = Date.distantPast
+    private var announcementObservers: [NSObjectProtocol] = []
+
     /// Apps seen this session, for the Ignore menu.
     @Published private(set) var recentSources: [String] = []
 
@@ -162,6 +172,7 @@ final class NowPlayingService: ObservableObject {
             return
         }
         isStopping = false
+        watchPlayback()
 
         let p = Process()
         p.executableURL = perl
@@ -198,6 +209,10 @@ final class NowPlayingService: ObservableObject {
         isStopping = true
         process?.terminate()
         process = nil
+        probeTimer?.invalidate()
+        probeTimer = nil
+        announcementObservers.forEach { DistributedNotificationCenter.default().removeObserver($0) }
+        announcementObservers = []
     }
 
     private func handleTermination(status: Int32) {
@@ -235,7 +250,24 @@ final class NowPlayingService: ObservableObject {
     }
 
     private func apply(_ payload: [String: Any]) {
+        let previous = active
         active = Self.snapshot(from: payload)
+        // A report that repeats the stream's own last `playing` value carries no news about play/pause,
+        // so it mustn't undo what we've learned since.
+        if let new = active {
+            if let last = lastStreamed, last.bundleID == new.bundleID, last.isPlaying == new.info.isPlaying,
+               let previous, previous.bundleID == new.bundleID, previous.info.trackID == new.info.trackID {
+                if previous.info.isPlaying != new.info.isPlaying, new.info.timestamp <= previous.info.timestamp {
+                    active?.info = previous.info
+                }
+                active?.info.isPlaying = previous.info.isPlaying
+            } else if previous?.info.isPlaying != new.info.isPlaying {
+                playbackChangedAt = Date()
+            }
+            lastStreamed = (new.bundleID, new.info.isPlaying)
+        } else {
+            lastStreamed = nil
+        }
         if active == nil {
             // macOS reports nothing at all, so no music app is playing either.
             lastMusic = nil
@@ -278,6 +310,61 @@ final class NowPlayingService: ObservableObject {
             .flatMap { Data(base64Encoded: $0, options: .ignoreUnknownCharacters) }
         let isMusic = MusicApps.contains(bundleID) || (payload["isMusicApp"] as? Bool ?? false)
         return SourceSnapshot(info: new, artworkData: artworkData, isMusicApp: isMusic)
+    }
+
+    // MARK: Following play/pause made outside Islet
+
+    private func watchPlayback() {
+        if announcementObservers.isEmpty {
+            announcementObservers = PlaybackProbe.announcements.map { name, bundleID in
+                DistributedNotificationCenter.default().addObserver(
+                    forName: Notification.Name(name), object: nil, queue: .main
+                ) { [weak self] note in
+                    guard let report = PlaybackProbe.report(bundleID: bundleID, userInfo: note.userInfo) else { return }
+                    MainActor.assumeIsolated { self?.follow(report) }
+                }
+            }
+        }
+        guard probeTimer == nil else { return }
+        let timer = Timer(timeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.probePlayback() }
+        }
+        timer.tolerance = 0.5
+        RunLoop.main.add(timer, forMode: .common)
+        probeTimer = timer
+    }
+
+    private func probePlayback() {
+        guard !isProbing, let adapter, let shown = info, !shown.appBundleID.isEmpty else { return }
+        isProbing = true
+        let started = Date()
+        Task { [weak self] in
+            let report = await PlaybackProbe.ask(shown.appBundleID, title: shown.title, adapter: adapter)
+            guard let self else { return }
+            self.isProbing = false
+            // Give a change that has just been made time to reach macOS.
+            guard let report, started.timeIntervalSince(self.playbackChangedAt) > 1 else { return }
+            self.follow(report)
+        }
+    }
+
+    /// Updates every source we hold for that app, then the island.
+    private func follow(_ report: PlaybackReport) {
+        func updated(_ source: SourceSnapshot?) -> SourceSnapshot? {
+            guard var source, source.bundleID == report.bundleID, source.info.isPlaying != report.isPlaying,
+                  report.title == nil || report.title == source.info.title else { return nil }
+            source.info.elapsed = report.elapsed ?? source.info.currentElapsed()
+            source.info.timestamp = Date()
+            source.info.isPlaying = report.isPlaying
+            return source
+        }
+        let newActive = updated(active)
+        let newMusic = updated(lastMusic)
+        guard newActive != nil || newMusic != nil else { return }
+        if let newActive { active = newActive }
+        if let newMusic { lastMusic = newMusic }
+        playbackChangedAt = Date()
+        refreshDisplayed()
     }
 
     // MARK: Choosing the source to show
@@ -414,10 +501,17 @@ final class NowPlayingService: ObservableObject {
     private func updateAppIcon(for bundleID: String) {
         guard bundleID != lastBundleID else { return }
         lastBundleID = bundleID
-        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
-            appIcon = NSWorkspace.shared.icon(forFile: url.path)
-        } else {
-            appIcon = nil
+        appIcon = nil
+        // Off the main thread: the system's icon service can take long to answer, which froze the island.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let icon = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID)
+                .map { NSWorkspace.shared.icon(forFile: $0.path) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.lastBundleID == bundleID else { return }
+                    self.appIcon = icon
+                }
+            }
         }
     }
 
@@ -435,7 +529,45 @@ final class NowPlayingService: ObservableObject {
             }
             return
         }
-        runOneShot(["send", String(command.rawValue)])
+        sendToActive([command])
+    }
+
+    /// Sends the first of these commands that the player accepts. The adapter refuses any command the player
+    /// doesn't advertise, and many players offer only some of play, pause and toggle. If it refuses them all,
+    /// the first one is sent regardless.
+    private func sendToActive(_ commands: [MediaCommand], completion: (@MainActor () -> Void)? = nil) {
+        guard let adapter, let first = commands.first else { return }
+        let attempts = commands.map { ["send", String($0.rawValue)] } + [["send", "--force", String(first.rawValue)]]
+        Self.commandQueue.async {
+            for arguments in attempts {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
+                p.arguments = [adapter.script.path, adapter.framework.path] + arguments
+                p.standardOutput = FileHandle.nullDevice
+                p.standardError = FileHandle.nullDevice
+                guard (try? p.run()) != nil else { continue }
+                p.waitUntilExit()
+                if p.terminationStatus == 0 { break }
+            }
+            guard let completion else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated { completion() } }
+        }
+    }
+
+    private static let commandQueue = DispatchQueue(label: "Islet.Commands", qos: .userInitiated)
+
+    /// Checks that the player really obeyed, and if not, tells Apple Music or Spotify directly.
+    private func confirm(playing: Bool, bundleID: String, title: String) {
+        guard let adapter, MusicApps.scriptable(bundleID) else { return }
+        let requestedAt = playbackChangedAt
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(500))
+            let report = await PlaybackProbe.ask(bundleID, title: title, adapter: adapter)
+            guard let self, let report, report.isPlaying != playing,
+                  self.playbackChangedAt == requestedAt else { return }
+            self.playbackChangedAt = Date()
+            Self.runScript("tell application id \"\(bundleID)\" to \(playing ? "play" : "pause")")
+        }
     }
 
     func togglePlayPause() {
@@ -449,7 +581,21 @@ final class NowPlayingService: ObservableObject {
             current.timestamp = Date()
             current.isPlaying.toggle()
             info = current
-            if pinned { lastMusic?.info = current }
+            if pinned {
+                lastMusic?.info = current
+                holdPinned = true // before macOS confirms it, or the island would switch away
+            } else {
+                active?.info = current
+                if lastMusic?.bundleID == current.appBundleID { lastMusic?.info = current }
+            }
+            playbackChangedAt = Date()
+            if !pinned {
+                let wanted = current
+                sendToActive([wanted.isPlaying ? .play : .pause, .togglePlayPause]) { [weak self] in
+                    self?.confirm(playing: wanted.isPlaying, bundleID: wanted.appBundleID, title: wanted.title)
+                }
+                return
+            }
         }
         send(.togglePlayPause)
     }
@@ -480,8 +626,11 @@ final class NowPlayingService: ObservableObject {
             return
         }
         holdPinned = true
-        let source = "tell application id \"\(bundleID)\" to \(command)"
-        Self.scriptQueue.async {
+        Self.runScript("tell application id \"\(bundleID)\" to \(command)")
+    }
+
+    private static func runScript(_ source: String) {
+        scriptQueue.async {
             var error: NSDictionary?
             NSAppleScript(source: source)?.executeAndReturnError(&error)
         }

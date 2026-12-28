@@ -1,0 +1,11 @@
+name: Diag
+on: {push: {branches: [diag/playback-events]}}
+jobs:
+  d:
+    strategy: {fail-fast: false, matrix: {os: [macos-26, macos-27]}}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: command -v cmake || brew install cmake; ./Scripts/setup-adapter.sh
+      - run: bash diag/run.sh

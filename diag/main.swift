@@ -12,6 +12,6 @@ if CommandLine.arguments.contains("announce") {
     // Spotify-style announcement for an app that isn't the active source must be harmless
     DistributedNotificationCenter.default().postNotificationName(.init("com.spotify.client.PlaybackStateChanged"), object: nil, userInfo: ["Player State": "Paused", "Name": "x"], deliverImmediately: true)
 }
-DispatchQueue.main.asyncAfter(deadline: .now() + 26) { _ = bag; MainActor.assumeIsolated { service.stop() }; exit(0) }
+DispatchQueue.main.asyncAfter(deadline: .now() + 27) { _ = bag; MainActor.assumeIsolated { service.stop() }; exit(0) }
 NSApplication.shared.run()
 }

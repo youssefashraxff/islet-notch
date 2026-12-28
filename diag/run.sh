@@ -25,6 +25,9 @@ $|=1; open(my $h,"-|",@a); while(<$h>){ s/"playing":false/"playing":true/; print
 P
 mkdir o; cp t/*.swift o/; rm o/PlaybackProbe.swift; curl -sfL https://raw.githubusercontent.com/youssefashraxff/islet-notch/main/Sources/NotchMusic/NowPlayingService.swift -o o/NowPlayingService.swift
 swiftc -swift-version 5 o/*.swift -o oldtest
-for c in "oldtest $PWD/$A" "islettest $PWD/$A" "oldtest $PWD/stuck" "islettest $PWD/stuck announce"; do set -- $c
- echo "=== CASE $1 $(basename $2)"; rm -f player.log; open ./D.app --stderr $PWD/player.log; NOTCHMUSIC_ADAPTER_DIR=$2 ./$1 $3 | sort > r.log
- cat r.log player.log | cut -c1-140; pkill -x D; sleep 1; done
+one(){ rm -f player.log r.log; open ./D.app --stderr $PWD/player.log; NOTCHMUSIC_ADAPTER_DIR=$2 ./$1 $3 > r.log & P=$!
+ sleep 14; for k in 1 2 3; do ps -o pid,ppid,etime,command -ax | grep -v grep | grep 'mediaremote-adapter.pl\|real.pl' | cut -c1-150 > ps.$k; sleep 5; done; sleep 4
+ N=$(grep -c playing= r.log); echo "CASE $1 $(basename $2): $N state changes"
+ if kill -0 $P 2>/dev/null; then echo "STILL RUNNING"; cat r.log ps.2; sample $P 2 -mayDie 2>/dev/null | sed -n '/Call graph/,/Total number/p' | cut -c1-170 | head -90; kill -9 $P; fi
+ pkill -x D; pkill -f mediaremote-adapter.pl; sleep 1; }
+for k in 1 2 3 4; do one oldtest $PWD/$A; one islettest $PWD/$A; done; one oldtest $PWD/stuck; one islettest $PWD/stuck announce
